@@ -1,0 +1,90 @@
+name: Build SoftUGS
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - FLAT
+          - ATMEGA64_OPTREX
+          - ATMEGA64_CRYSTALFONTZ
+          - ATMEGA64_CRYSTALFONTZ_ALDO
+          - ATMEGA64_CRYSTALFONTZ_MFC
+          - ATMEGA128_CRYSTALFONTZ
+          - ATMEGA64_VFD
+          - ATMEGA64_VFD_NEWHAVEN
+          - ATMEGA64_VFD_ALDO
+          - ATMEGA128_VFD
+          - ATMEGA128_VFD_NEWHAVEN
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make avra zip
+
+      - name: Build firmware
+        run: make TARGET=${{ matrix.target }}
+
+      - name: Package target artifacts
+        run: |
+          mkdir -p artifacts/SoftUGS-${{ matrix.target }}
+
+          find build -type f \( \
+            -name '*.hex' -o \
+            -name '*.eep' \
+          \) -exec cp {} artifacts/SoftUGS-${{ matrix.target }}/ \;
+
+          cd artifacts
+          zip -r SoftUGS-${{ matrix.target }}.zip \
+            SoftUGS-${{ matrix.target }}
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: SoftUGS-${{ matrix.target }}
+          path: artifacts/SoftUGS-${{ matrix.target }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: build
+
+    # Only create a release when a tag is pushed.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: SoftUGS-*
+          path: release-assets
+          merge-multiple: false
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: SoftUGS ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/**/*.zip
+
